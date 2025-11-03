@@ -1,0 +1,76 @@
+stages:
+  - build
+  - test
+  - sonar_scan
+  - deploy_staging
+  - zap_scan
+  - push_to_dockerhub
+  - deploy_production
+
+build_job:
+  stage: build
+  script:
+    - docker build -t node-app:latest .
+
+test_job:
+  stage: test
+  script:
+    - echo "testing"
+
+sonar_scan::
+  stage: sonar_scan
+  image: 
+    name: sonarsource/sonar-scanner-cli:latest
+    entrypoint: [""]
+  variables:
+    SONAR_USER_HOME: "${CI_PROJECT_DIR}/.sonar"  # Defines the location of the analysis task cache
+    GIT_DEPTH: "0"  # Tells git to fetch all the branches of the project, required by the analysis task
+  cache:
+    key: "${CI_JOB_NAME}"
+    paths:
+      - .sonar/cache
+  script: 
+    - sonar-scanner
+  allow_failure: true
+  only:
+    - master
+
+deploy_staging::
+  stage: deploy_staging
+  script:
+     - echo "Deploying to staging..."
+  
+owzap_scan:
+  stage: zap_scan
+  script:
+    - echo "Running ZAP Baseline Scan using Docker..."
+
+    # Allow container to write report
+    - chmod -R 777 $(pwd)
+
+    - |
+      docker run --rm -u root \
+      -v "$(pwd)":/zap/wrk \
+      ghcr.io/zaproxy/zaproxy:stable \
+      zap-baseline.py \
+      -t "$STAGING_URL" \
+      -r zap-report.html \
+      -I    # ✅ Ignore WARNINGS (exit code 0)
+  artifacts:
+    when: always
+    paths:
+      - zap-report.html
+
+dockerhub_push:
+  stage: push_to_dockerhub
+  script:
+    - docker login -u $DOCKERHUB_USER -p $DOCKERHUB_PASS
+    - docker image tag node-app:latest $DOCKERHUB_USER/node-app:latest
+    - docker push $DOCKERHUB_USER/node-app:latest
+
+deploy_production:
+  stage: deploy_production
+  script:
+    - echo "Deploying to production..."
+    - docker compose up -d
+
